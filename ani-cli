@@ -1,6 +1,6 @@
 #!/bin/sh
 
-version_number="5.2.1"
+version_number="5.2.2"
 
 # UI
 
@@ -377,12 +377,13 @@ download() {
     _origin_hdr="${origin:+Origin: $origin}"
     _extpicky=""
     [ "$hls" = 1 ] && _extpicky="-extension_picky 0"
-    { { [ -z "$audio_link" ] || ! command -v "ffmpeg" >/dev/null; } && command -v "yt-dlp" >/dev/null && yt-dlp --referer "$refr" ${origin:+--add-header "Origin: $origin"} "$1" --no-skip-unavailable-fragments --fragment-retries infinite -N 16 -P "$download_dir" -P "temp:$tmp_dir" -o "$_name.mp4" $3; } ||
-        ffmpeg $_extpicky -referer "$refr" -headers "$_origin_hdr" -loglevel error -stats -i "$1" ${audio_link:+-extension_picky 0 -referer "$refr" -headers "$_origin_hdr" -i "$audio_link"} -c copy "$download_dir/$_name.mp4" $3 || {
+    [ "$ffmpeg_exe" = "ffmpeg" ] || _ffmpeg_location="$(command -v "$ffmpeg_exe")"
+    { { [ -z "$audio_link" ] || ! command -v "$ffmpeg_exe" >/dev/null; } && command -v "yt-dlp" >/dev/null && yt-dlp ${_ffmpeg_location:+--ffmpeg-location "$_ffmpeg_location"} --referer "$refr" ${origin:+--add-header "Origin: $origin"} "$1" --no-skip-unavailable-fragments --fragment-retries infinite -N 16 -P "$download_dir" -P "temp:$tmp_dir" -o "$_name.mp4" $3; } ||
+        $ffmpeg_exe $_extpicky -referer "$refr" -headers "$_origin_hdr" -loglevel error -stats -i "$1" ${audio_link:+-extension_picky 0 -referer "$refr" -headers "$_origin_hdr" -i "$audio_link"} -c copy "$download_dir/$_name.mp4" $3 || {
         rm -f "$_vtt"
         return 1
     }
-    [ -f "$_vtt" ] && command -v "ffmpeg" >/dev/null && ffmpeg -y -loglevel error -i "$download_dir/$_name.mp4" -i "$_vtt" -map 0 -map -0:s -map 1 -c copy -c:s mov_text "$_subbed" && mv "$_subbed" "$download_dir/$_name.mp4" && rm "$_vtt"
+    [ -f "$_vtt" ] && command -v "$ffmpeg_exe" >/dev/null && $ffmpeg_exe -y -loglevel error -i "$download_dir/$_name.mp4" -i "$_vtt" -map 0 -map -0:s -map 1 -c copy -c:s mov_text "$_subbed" && mv "$_subbed" "$download_dir/$_name.mp4" && rm "$_vtt"
     [ -f "$_vtt" ] && mv "$_vtt" "$download_dir/$_name.vtt"
     rm -f "$_subbed"
 }
@@ -608,7 +609,11 @@ dep_ch "$menu_program" # TODO: use dep_ch_failover to iterate through options
 
 case "$player_function" in
     debug) ;;
-    download) dep_ch_failover "yt-dlp,ffmpeg" >/dev/null || die 'Neither yt-dlp nor ffmpeg found' ;;
+    download)
+        command -v ffmpeg >/dev/null || _ffmpeg_versions=$(printf "%s\n" "$PATH" | tr ':' '\n' | while IFS= read -r _dir; do printf "%s\n" "$_dir"/ffmpeg[0-9]*; done | sed -nE 's|.*/(ffmpeg[0-9]+)$|\1|p' | sort -rnu -k 1.7 | tr '\n' ',')
+        ffmpeg_exe=$(dep_ch_failover "ffmpeg,$_ffmpeg_versions") || ffmpeg_exe="ffmpeg"
+        dep_ch_failover "yt-dlp,$ffmpeg_exe" >/dev/null || die 'Neither yt-dlp nor ffmpeg found'
+        ;;
     android*) printf "\33[2K\rChecking of players on Android is disabled.\nmpv needs include=\"/storage/emulated/0/mpv/mpv.config.mp4\" in its mpv.conf, see the readme.\n" ;;
     *iSH*) printf "\33[2K\rChecking of players on iOS is disabled\n" ;;
     *flatpak*mpv*) dep_ch "flatpak" ;;
