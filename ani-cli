@@ -1,6 +1,6 @@
 #!/bin/sh
 
-version_number="5.2.4"
+version_number="5.2.5"
 
 # UI
 
@@ -152,7 +152,7 @@ cleanup() {
 miruro_curl() {
     _curl_status=0
     _response="$($curl_exe -sL -A "$agent" --max-time 10 \
-        -w ' %{http_code}' "$@")" || _curl_status=$?
+        --cookie 'miruro-adult-search=true' -w ' %{http_code}' "$@")" || _curl_status=$?
 
     _http_code=${_response##* }
     _response=${_response% *}
