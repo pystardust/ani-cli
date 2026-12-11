@@ -1,16 +1,18 @@
 name: 'ani-cli checks'
 on:
   pull_request:
-    paths: 
+    paths:
       - "ani-cli"
-      
+permissions:
+  contents: read
 jobs:
   version-bump:
     name: Version Bump
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-      with:
-        fetch-depth: 0
-    - name: check version bump
-      run: git diff origin/master | grep version_number
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: check version bump
+        run: git diff origin/master | grep version_number

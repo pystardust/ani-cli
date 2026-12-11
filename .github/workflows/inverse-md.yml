@@ -5,6 +5,8 @@ on:
   pull_request:
     paths-ignore:
       - "**.md"
+permissions:
+  contents: read
 jobs:
   dead-links:
     name: Dead Link Checker

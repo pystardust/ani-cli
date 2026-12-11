@@ -4,23 +4,27 @@ on:
     branches:
       - master
   pull_request:
-    paths: 
+    paths:
       - "**.md"
 
+permissions:
+  contents: read
 jobs:
   dead-links:
     name: Dead Link Checker
     runs-on: ubuntu-latest
     steps:
-    - name: Run DeadFinder
-      uses: hahwul/deadfinder@1.2.4
-      id: broken-link
-      with:
-        command: file
-        target: "**.md"
+      - name: Run DeadFinder
+        uses: hahwul/deadfinder@1.2.4
+        id: broken-link
+        with:
+          command: file
+          target: "**.md"
   trailing-ws:
     name: Find Trailing Whitespace
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: ocular-d/trailing-spaces@0.0.2

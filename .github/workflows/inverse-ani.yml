@@ -6,6 +6,8 @@ on:
   pull_request:
     paths-ignore:
       - "ani-cli"
+permissions:
+  contents: read
 jobs:
   sh-checker:
     name: Shellcheck + Shfmt

@@ -7,55 +7,67 @@ on:
     paths:
       - "ani-cli"
 
+permissions:
+  contents: read
 jobs:
   sh-checker:
     name: Shellcheck + Shfmt
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-    - name: Run the sh-checker
-      uses: luizm/action-sh-checker@master
-      env:
-        SHELLCHECK_OPTS: -s sh -o all -e 2250
-        SHFMT_OPTS: -i 4 -ci -d
-      with:
-        sh_checker_exclude: "_ani-cli-bash _ani-cli-zsh"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run the sh-checker
+        uses: luizm/action-sh-checker@master
+        env:
+          SHELLCHECK_OPTS: -s sh -o all -e 2250
+          SHFMT_OPTS: -i 4 -ci -d
+        with:
+          sh_checker_exclude: "_ani-cli-bash _ani-cli-zsh"
 
   check-sed:
     name: Sed Syntax
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-    - name: Set up Go
-      uses: actions/setup-go@v7
-      with:
-        go-version: '1.27.1'
-        cache: false
-    - name: Install shell-lsp
-      run: go install github.com/stubbedev/shell-lsp@v0.5.14
-    - name: Check embedded sed syntax
-      run: shell-lsp check --norc -s sh --include=SL3002 ani-cli
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - name: Install shell-lsp
+        run: go install github.com/stubbedev/shell-lsp@v0.5.14
+      - name: Check embedded sed syntax
+        run: shell-lsp check --norc -s sh --include=SL3002 ani-cli
 
   check-exec:
     name: Executable Bit
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-    - name: test exec bit
-      run: test -x "./ani-cli"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: test exec bit
+        run: test -x "./ani-cli"
 
   check-no-awk:
     name: No Awk Allowed
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-    - name: verify that noone added awk
-      run: '! grep awk "./ani-cli"'
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: verify that noone added awk
+        run: '! grep awk "./ani-cli"'
 
   check-no-wget:
     name: No Wget Allowed
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
-    - name: verify that noone added wget
-      run: '! grep wget "./ani-cli"'
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: verify that noone added wget
+        run: '! grep wget "./ani-cli"'
