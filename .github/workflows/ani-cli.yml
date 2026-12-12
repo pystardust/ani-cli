@@ -7,12 +7,18 @@ on:
     paths:
       - "ani-cli"
 
+permissions:
+  contents: read
+
 jobs:
   sh-checker:
     name: Shellcheck + Shfmt
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - &checkout
+      uses: actions/checkout@v4
+      with:
+        persist-credentials: false
     - name: Run the sh-checker
       uses: luizm/action-sh-checker@master
       env:
@@ -25,7 +31,7 @@ jobs:
     name: Sed Syntax
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - *checkout
     - name: Set up Go
       uses: actions/setup-go@v7
       with:
@@ -40,7 +46,7 @@ jobs:
     name: Executable Bit
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - *checkout
     - name: test exec bit
       run: test -x "./ani-cli"
 
@@ -48,7 +54,7 @@ jobs:
     name: No Awk Allowed
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - *checkout
     - name: verify that noone added awk
       run: '! grep awk "./ani-cli"'
 
@@ -56,6 +62,6 @@ jobs:
     name: No Wget Allowed
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - *checkout
     - name: verify that noone added wget
       run: '! grep wget "./ani-cli"'
