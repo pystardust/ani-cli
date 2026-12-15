@@ -1,6 +1,6 @@
 #!/bin/sh
 
-version_number="5.2.3"
+version_number="5.2.4"
 
 # UI
 
@@ -375,11 +375,12 @@ download() {
     _vtt="$tmp_dir/$_name.vtt" _subbed="$tmp_dir/$_name.subbed.mp4"
     { [ -n "$sub_link" ] && $curl_exe -fsSL -A "$agent" -e "$refr" ${origin:+-H "Origin: $origin"} --max-time 10 "$sub_link" -o "$_vtt"; } || rm -f "$_vtt"
     _origin_hdr="${origin:+Origin: $origin}"
-    _extpicky=""
-    [ "$hls" = 1 ] && _extpicky="-extension_picky 0"
     _ffmpeg_location="$(command -v "$ffmpeg_exe")"
-    { [ -z "$audio_link" ] && command -v "yt-dlp" >/dev/null && yt-dlp --ffmpeg-location "$_ffmpeg_location" --referer "$refr" ${origin:+--add-header "Origin: $origin"} "$1" --no-skip-unavailable-fragments --fragment-retries infinite -N 16 -P "$download_dir" -P "temp:$tmp_dir" -o "$_name.mp4" $3; } ||
-        $ffmpeg_exe $_extpicky -referer "$refr" -headers "$_origin_hdr" -loglevel error -stats -i "$1" ${audio_link:+-extension_picky 0 -referer "$refr" -headers "$_origin_hdr" -i "$audio_link"} -c copy "$download_dir/$_name.mp4" $3 || {
+    { [ -z "$audio_link" ] && command -v "yt-dlp" >/dev/null && yt-dlp --ffmpeg-location "$_ffmpeg_location" --referer "$refr" ${origin:+--add-header "Origin: $origin"} "$1" --no-skip-unavailable-fragments --fragment-retries infinite -N 16 -P "$download_dir" -P "temp:$tmp_dir" -o "$_name.mp4" $3; } || {
+        _extpicky=""
+        [ "$hls" = 1 ] && "$ffmpeg_exe" -hide_banner -h demuxer=hls 2>/dev/null | grep -q extension_picky && _extpicky="-extension_picky 0"
+        $ffmpeg_exe $_extpicky -referer "$refr" -headers "$_origin_hdr" -loglevel error -stats -i "$1" ${audio_link:+$_extpicky -referer "$refr" -headers "$_origin_hdr" -i "$audio_link"} -c copy "$download_dir/$_name.mp4" $3
+    } || {
         rm -f "$_vtt"
         return 1
     }
