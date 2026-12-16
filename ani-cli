@@ -1,6 +1,6 @@
 #!/bin/sh
 
-version_number="5.2.4"
+version_number="5.2.5"
 
 # UI
 
@@ -282,14 +282,23 @@ EOF
 }
 
 get_video_link() {
-    miruro_media "$ep_no" "$mode" || die "No sources found for $mode!"
+    if ! miruro_media "$ep_no" "$mode"; then
+        [ "$player_function" = "download" ] && return 1
+        die "No sources found for $mode!"
+    fi
     info "miruro links fetched"
     select_quality "$quality"
     # should never trigger but just in case
     if printf "%s" "$ep_list" | grep -q "^$ep_no$"; then
-        [ -z "$video_link" ] && die "Episode is released, but no valid sources!"
+        if [ -z "$video_link" ]; then
+            [ "$player_function" = "download" ] && return 1
+            die "Episode is released, but no valid sources!"
+        fi
     else
-        [ -z "$video_link" ] && die "Episode not released!"
+        if [ -z "$video_link" ]; then
+            [ "$player_function" = "download" ] && return 1
+            die "Episode not released!"
+        fi
     fi
 }
 
@@ -402,7 +411,11 @@ android_mpv() {
 
 play_episode() {
     [ "$log_episode" = 1 ] && [ "$player_function" != "debug" ] && [ "$player_function" != "download" ] && command -v logger >/dev/null && logger -t ani-cli "${anime_title} ${ep_no}"
-    [ -z "$video_link" ] && get_video_link
+    _download_status=0
+    if [ -z "$video_link" ] && ! get_video_link; then
+        info "Download failed for episode $ep_no"
+        return
+    fi
     [ "$skip_intro" = 1 ] && skip_flag="$(ani-skip -i "$mal_id" -e "$ep_no")"
     # wait for the previous player to close (in range selection)
     wait
@@ -437,7 +450,7 @@ play_episode() {
             ;;
         *vlc*) nohup $player_function --http-referrer="$refr" $player_extra_flags --play-and-exit --meta-title="${anime_title} Episode ${ep_no}" "$video_link" ":input-slave=${sub_link}${audio_link:+${sub_link:+#}$audio_link}" >/dev/null 2>&1 & ;;
         *yncpla*) nohup $player_function $player_extra_flags "$video_link" -- $skip_flag --referrer="$refr" ${_hdr:+"$_hdr"} ${_hls_flag:+"$_hls_flag"} ${audio_link:+--audio-file="$audio_link"} ${sub_link:+--sub-file="$sub_link"} --force-media-title="${anime_title} Episode ${ep_no}" >/dev/null 2>&1 & ;;
-        download) "$player_function" "$video_link" "${anime_title} Episode ${ep_no}" $player_extra_flags ;;
+        download) "$player_function" "$video_link" "${anime_title} Episode ${ep_no}" $player_extra_flags || _download_status=$? ;;
         catt) nohup catt cast $player_extra_flags "$video_link" >/dev/null 2>&1 & ;;
         iSH)
             printf "\033]8;;vlc://%s\a~~~~~~~~~~~~~~~~~~~~\n~ Tap to open VLC ~\n~~~~~~~~~~~~~~~~~~~~\033]8;;\a\n" "$video_link"
@@ -445,9 +458,10 @@ play_episode() {
             ;;
         *) nohup $player_function $player_extra_flags "$video_link" >/dev/null 2>&1 & ;;
     esac
+    [ "$_download_status" -eq 0 ] || info "Download failed for episode $ep_no"
     replay="$video_link"
     unset video_link
-    update_history
+    [ "$_download_status" -ne 0 ] || update_history
     [ "$menu_program" != "fzf" ] && wait
 }
 
@@ -466,7 +480,7 @@ play() {
         [ -z "$_range" ] && die "Invalid range!"
         [ "$(printf "%s\n" "$_range" | tail -n 1 || true)" = "$_end" ] || die "Invalid range: episode $_end not found!"
         for i in $_range; do
-            tput clear
+            [ "$player_function" != "download" ] && tput clear
             ep_no=$i
             info "Playing episode $ep_no..."
             [ "$i" = "$_end" ] && unset _range
