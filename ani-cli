@@ -211,7 +211,7 @@ miruro_m3u8() {
 miruro_media() {
     mal_id="${anime_id##*:}"
     _me_show="${anime_id#*:}"
-    _me_page=$(miruro_curl "$miruro_base/watch/${_me_show%%:*}/x?ep=$1") || return 1
+    _me_page=$(miruro_curl "$miruro_base/watch/${_me_show%%:*}/x?ep=$1") || return 2
     _me_hoisted=$(printf "%s\n" "$_me_page" | grep -m 1 'tracks:\[' | sed 's/tracks:\[.*//')
     _me_tracks=$(printf "%s\n" "$_me_page" | grep 'tracks:\[' | sed 's/.*tracks:\[//; s/\],config:.*//; s/{track:"/\n{track:"/g')
     _me_wanted="ssub sub"
@@ -282,15 +282,27 @@ EOF
 }
 
 get_video_link() {
-    miruro_media "$ep_no" "$mode" || die "No sources found for $mode!"
+    _source_status=0
+    if [ "$player_function" = download ]; then
+        miruro_media "$ep_no" "$mode" 2>/dev/null || miruro_media "$ep_no" "$mode" || _source_status=$?
+    else
+        miruro_media "$ep_no" "$mode" || _source_status=$?
+    fi
+    case "$_source_status" in
+        0) ;;
+        2) _source_error="Could not fetch sources for $mode!" ;;
+        *) _source_error="No sources found for $mode!" ;;
+    esac
+    [ "$_source_status" -eq 0 ] || return 1
     info "miruro links fetched"
     select_quality "$quality"
+    [ -n "$video_link" ] && return 0
     # should never trigger but just in case
+    _source_error="Episode not released!"
     if printf "%s" "$ep_list" | grep -q "^$ep_no$"; then
-        [ -z "$video_link" ] && die "Episode is released, but no valid sources!"
-    else
-        [ -z "$video_link" ] && die "Episode not released!"
+        _source_error="Episode is released, but no valid sources!"
     fi
+    return 1
 }
 
 # provide countdown for the next episode release both sub and dub
@@ -368,6 +380,93 @@ update_history() {
 
 # PLAYING
 
+check_hls_streams() {
+    _probe=$(dep_ch_failover "ffprobe,ffprobe9,ffprobe8,ffprobe7") || return 0
+    LC_ALL=C "$_probe" -v error -show_entries stream=index,codec_name,codec_type,duration:packet=stream_index,pts_time,duration_time \
+        -of csv "$1" >"$_stage/streams.csv" || return 1
+    LC_ALL=C awk -F ',' -v separate_audio="${audio_link:+1}" '
+        FNR == NR {
+            if ($1 ~ /^Input #[01]$/ && $2 == " hls") input = substr($1, 8, 1)
+            if ($1 ~ /^  Duration: [0-9]+:[0-9]+:[0-9]+\./) {
+                split($1, t, ":")
+                expected[input] = (t[2] + 0) * 3600 + t[3] * 60 + t[4]
+            }
+            next
+        }
+        $1 == "packet" && $3 != "N/A" {
+            if ((($2 in last_pts) && $3 - last_pts[$2] > 2) || $4 + 0 > 2) gap[$2] = 1
+            last_pts[$2] = $3
+        }
+        $1 == "stream" && ($4 == "video" || $4 == "audio") {
+            input = ($4 == "audio" && separate_audio) ? 1 : 0
+            if ($5 != "N/A" && expected[input] - $5 > 2) exit 1
+            if ($3 == "aac" && expected[input] && gap[$2]) exit 2
+        }
+    ' "$2" "$_stage/streams.csv"
+}
+
+# shellcheck disable=SC2086
+download_ffmpeg() (
+    _target=$2
+    [ ! -d "$_target" ] || exit 1
+    [ ! -e "$_target" ] || [ "${3:-}" != -n ] || exit 1
+    _stage=$(mktemp -d "$download_dir/.ani-cli.XXXXXX") || exit 1
+    trap 'rm -f "$_stage/video.mp4" "$_stage/ffmpeg.log" "$_stage/streams.csv"; rmdir "$_stage"' EXIT
+    trap 'exit 1' HUP INT TERM
+
+    _hls_options=""
+    _incomplete='Stream ends prematurely at'
+    if [ "$hls" = 1 ]; then
+        _hls_help=$("$ffmpeg_exe" -hide_banner -h demuxer=hls 2>/dev/null)
+        printf '%s\n' "$_hls_help" | grep -q extension_picky && _hls_options='-extension_picky 0'
+        if printf '%s\n' "$_hls_help" | grep -q seg_max_retry; then
+            _hls_options="$_hls_options -seg_max_retry 2"
+            _incomplete="$_incomplete|Segment [0-9]+ of playlist [0-9]+ failed too many times, skipping"
+        else
+            _hls_options="$_hls_options -http_multiple 0"
+            _incomplete="$_incomplete|Failed to open segment [0-9]+ of playlist [0-9]+"
+        fi
+    fi
+    (
+        cd "$_stage" || exit 1
+        LC_ALL=C FFREPORT='file=ffmpeg.log:level=32' "$ffmpeg_exe" \
+            $_hls_options -referer "$refr" -headers "$_origin_hdr" -loglevel warning -stats -i "$1" \
+            ${audio_link:+$_hls_options -referer "$refr" -headers "$_origin_hdr" -i "$audio_link"} \
+            -c copy video.mp4 ${3:-}
+    ) || exit 1
+    [ -s "$_stage/video.mp4" ] && [ -s "$_stage/ffmpeg.log" ] || exit 1
+    if grep -Eq "$_incomplete" "$_stage/ffmpeg.log"; then
+        info "FFmpeg did not receive the complete stream"
+        exit 1
+    fi
+    case "${3:-}" in
+        "" | -n | -y)
+            if [ "$hls" = 1 ]; then
+                _stream_status=0
+                check_hls_streams "$_stage/video.mp4" "$_stage/ffmpeg.log" || _stream_status=$?
+                case "$_stream_status" in
+                    0) ;;
+                    2)
+                        info "Downloaded audio has a gap"
+                        exit 1
+                        ;;
+                    *)
+                        info "Downloaded audio or video is shorter than the playlist"
+                        exit 1
+                        ;;
+                esac
+            fi
+            ;;
+        *) ;;
+    esac
+
+    if [ "${3:-}" = -y ]; then
+        mv -f "$_stage/video.mp4" "$_target"
+    else
+        mv -i "$_stage/video.mp4" "$_target" && [ ! -e "$_stage/video.mp4" ]
+    fi
+)
+
 # shellcheck disable=SC2086
 # $1 = video link, $2 = video name, $3 = extra flags
 download() {
@@ -376,11 +475,8 @@ download() {
     { [ -n "$sub_link" ] && $curl_exe -fsSL -A "$agent" -e "$refr" ${origin:+-H "Origin: $origin"} --max-time 10 "$sub_link" -o "$_vtt"; } || rm -f "$_vtt"
     _origin_hdr="${origin:+Origin: $origin}"
     _ffmpeg_location="$(command -v "$ffmpeg_exe")"
-    { [ -z "$audio_link" ] && command -v "yt-dlp" >/dev/null && yt-dlp --ffmpeg-location "$_ffmpeg_location" --referer "$refr" ${origin:+--add-header "Origin: $origin"} "$1" --no-skip-unavailable-fragments --fragment-retries infinite -N 16 -P "$download_dir" -P "temp:$tmp_dir" -o "$_name.mp4" $3; } || {
-        _extpicky=""
-        [ "$hls" = 1 ] && "$ffmpeg_exe" -hide_banner -h demuxer=hls 2>/dev/null | grep -q extension_picky && _extpicky="-extension_picky 0"
-        $ffmpeg_exe $_extpicky -referer "$refr" -headers "$_origin_hdr" -loglevel error -stats -i "$1" ${audio_link:+$_extpicky -referer "$refr" -headers "$_origin_hdr" -i "$audio_link"} -c copy "$download_dir/$_name.mp4" $3
-    } || {
+    { [ -z "$audio_link" ] && command -v "yt-dlp" >/dev/null && yt-dlp --ffmpeg-location "$_ffmpeg_location" --referer "$refr" ${origin:+--add-header "Origin: $origin"} "$1" --no-skip-unavailable-fragments --fragment-retries infinite -N 16 -P "$download_dir" -P "temp:$tmp_dir" -o "$_name.mp4" $3; } ||
+        download_ffmpeg "$1" "$download_dir/$_name.mp4" "$3" || {
         rm -f "$_vtt"
         return 1
     }
@@ -402,7 +498,11 @@ android_mpv() {
 
 play_episode() {
     [ "$log_episode" = 1 ] && [ "$player_function" != "debug" ] && [ "$player_function" != "download" ] && command -v logger >/dev/null && logger -t ani-cli "${anime_title} ${ep_no}"
-    [ -z "$video_link" ] && get_video_link
+    [ -n "$video_link" ] || get_video_link || {
+        [ "$player_function" = download ] && [ -n "$_start" ] || die "$_source_error"
+        info "Download failed for episode $ep_no: $_source_error"
+        return 0
+    }
     [ "$skip_intro" = 1 ] && skip_flag="$(ani-skip -i "$mal_id" -e "$ep_no")"
     # wait for the previous player to close (in range selection)
     wait
@@ -437,7 +537,15 @@ play_episode() {
             ;;
         *vlc*) nohup $player_function --http-referrer="$refr" $player_extra_flags --play-and-exit --meta-title="${anime_title} Episode ${ep_no}" "$video_link" ":input-slave=${sub_link}${audio_link:+${sub_link:+#}$audio_link}" >/dev/null 2>&1 & ;;
         *yncpla*) nohup $player_function $player_extra_flags "$video_link" -- $skip_flag --referrer="$refr" ${_hdr:+"$_hdr"} ${_hls_flag:+"$_hls_flag"} ${audio_link:+--audio-file="$audio_link"} ${sub_link:+--sub-file="$sub_link"} --force-media-title="${anime_title} Episode ${ep_no}" >/dev/null 2>&1 & ;;
-        download) "$player_function" "$video_link" "${anime_title} Episode ${ep_no}" $player_extra_flags || info "Download failed for episode $ep_no" ;;
+        download)
+            "$player_function" "$video_link" "${anime_title} Episode ${ep_no}" $player_extra_flags || {
+                unset video_link
+                [ -n "$_start" ] || die "Download failed for episode $ep_no"
+                info "Download failed for episode $ep_no"
+                return 0
+            }
+            download_succeeded=1
+            ;;
         catt) nohup catt cast $player_extra_flags "$video_link" >/dev/null 2>&1 & ;;
         iSH)
             printf "\033]8;;vlc://%s\a~~~~~~~~~~~~~~~~~~~~\n~ Tap to open VLC ~\n~~~~~~~~~~~~~~~~~~~~\033]8;;\a\n" "$video_link"
@@ -466,7 +574,7 @@ play() {
         [ -z "$_range" ] && die "Invalid range!"
         [ "$(printf "%s\n" "$_range" | tail -n 1 || true)" = "$_end" ] || die "Invalid range: episode $_end not found!"
         for i in $_range; do
-            tput clear
+            [ "$player_function" = download ] || tput clear
             ep_no=$i
             info "Playing episode $ep_no..."
             [ "$i" = "$_end" ] && unset _range
@@ -677,8 +785,16 @@ tput cuu1 && tput el
 tput sc
 
 # playback & loop
+download_succeeded=0
 play
-[ "$player_function" = "download" ] || [ "$player_function" = "debug" ] && exit 0
+case "$player_function" in
+    download)
+        [ "$download_succeeded" = 1 ]
+        exit $?
+        ;;
+    debug) exit 0 ;;
+    *) ;;
+esac
 
 while cmd=$(printf "next\nreplay\nprevious\nselect\nchange_quality\nquit" | nth "Playing episode $ep_no of $anime_title... "); do
     case "$cmd" in
