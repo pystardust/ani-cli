@@ -380,29 +380,87 @@ update_history() {
 
 # PLAYING
 
+hls_time_us() {
+    _time=${1#-}
+    _seconds=${_time%.*}
+    _fraction=${_time#*.}
+    case "$_time" in
+        .* | *.*.* | *[!0-9.]*) return 1 ;;
+        *.*) ;;
+        *) return 1 ;;
+    esac
+    [ "${#_fraction}" -eq 6 ] || return 1
+    _seconds=${_seconds#"${_seconds%%[!0]*}"}
+    _time_us=$((${_seconds:-0} * 1000000 + 1$_fraction - 1000000))
+    [ "$_time" = "$1" ] || _time_us=$((-_time_us))
+}
+
 check_hls_streams() {
     _probe=$(dep_ch_failover "ffprobe,ffprobe9,ffprobe8,ffprobe7") || return 0
     LC_ALL=C "$_probe" -v error -show_entries stream=index,codec_name,codec_type,duration:packet=stream_index,pts_time,duration_time \
         -of csv "$1" >"$_stage/streams.csv" || return 1
-    LC_ALL=C awk -F ',' -v separate_audio="${audio_link:+1}" '
-        FNR == NR {
-            if ($1 ~ /^Input #[01]$/ && $2 == " hls") input = substr($1, 8, 1)
-            if ($1 ~ /^  Duration: [0-9]+:[0-9]+:[0-9]+\./) {
-                split($1, t, ":")
-                expected[input] = (t[2] + 0) * 3600 + t[3] * 60 + t[4]
-            }
-            next
-        }
-        $1 == "packet" && $3 != "N/A" {
-            if ((($2 in last_pts) && $3 - last_pts[$2] > 2) || $4 + 0 > 2) gap[$2] = 1
-            last_pts[$2] = $3
-        }
-        $1 == "stream" && ($4 == "video" || $4 == "audio") {
-            input = ($4 == "audio" && separate_audio) ? 1 : 0
-            if ($5 != "N/A" && expected[input] - $5 > 2) exit 1
-            if ($3 == "aac" && expected[input] && gap[$2]) exit 2
-        }
-    ' "$2" "$_stage/streams.csv"
+    _input='' _expected_video=0 _expected_audio=0
+    while IFS= read -r _report; do
+        case "$_report" in
+            'Input #0, hls,'*) _input=0 ;;
+            'Input #1, hls,'*) _input=1 ;;
+            'Input #'*) _input= ;;
+            '  Duration: '*)
+                [ -n "$_input" ] || continue
+                _clock=${_report#'  Duration: '}
+                _clock=${_clock%%,*}
+                _hours=${_clock%%:*}
+                case "$_hours" in
+                    '' | *[!0-9]*) continue ;;
+                    *) ;;
+                esac
+                _hours=${_hours#"${_hours%%[!0]*}"}
+                _clock=${_clock#*:}
+                case "$_clock" in
+                    [0-9][0-9]:[0-9][0-9].[0-9][0-9]) ;;
+                    *) continue ;;
+                esac
+                _minutes=${_clock%%:*}
+                _clock=${_clock#*:}
+                _seconds=${_clock%.*}
+                _fraction=${_clock#*.}
+                _expected=$(((${_hours:-0} * 3600 + (1$_minutes - 100) * 60 + 1$_seconds - 100) * 1000000 + 1${_fraction}0000 - 1000000))
+                case "$_input" in
+                    0) _expected_video=$_expected ;;
+                    *) _expected_audio=$_expected ;;
+                esac
+                ;;
+            *) ;;
+        esac
+    done <"$2"
+
+    grep '^stream,' "$_stage/streams.csv" | while IFS=, read -r _kind _index _codec _type _duration _rest; do
+        case "$_type" in
+            video) _expected=$_expected_video ;;
+            audio)
+                _expected=$_expected_video
+                [ -z "$audio_link" ] || _expected=$_expected_audio
+                ;;
+            *) continue ;;
+        esac
+        if hls_time_us "$_duration" && [ "$((_expected - _time_us))" -gt 2000000 ]; then
+            return 1
+        fi
+        [ "$_codec" = aac ] && [ "$_expected" -gt 0 ] || continue
+        grep "^packet,$_index," "$_stage/streams.csv" | (
+            _last_pts=
+            while IFS=, read -r _kind _index _pts _length _rest; do
+                hls_time_us "$_pts" || continue
+                if [ -n "$_last_pts" ] && [ "$((_time_us - _last_pts))" -gt 2000000 ]; then
+                    exit 2
+                fi
+                _last_pts=$_time_us
+                if hls_time_us "$_length" && [ "$_time_us" -gt 2000000 ]; then
+                    exit 2
+                fi
+            done
+        ) || return 2
+    done
 }
 
 # shellcheck disable=SC2086
