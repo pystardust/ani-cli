@@ -1,6 +1,6 @@
 #!/bin/sh
 
-version_number="5.2.4"
+version_number="5.2.5"
 
 # UI
 
@@ -250,9 +250,11 @@ miruro_media() {
                                     _m3u8_audio=""
                                     _me_hls=0
                                 fi
+                                _me_own_sub=$(printf "%s\n" "$_me_page" | grep -o 'language:"en[^}]*' |
+                                    sed -n 's/.*file:"\([^"]*\)".*/\1/p' | grep -m 1 -F "${_me_url%/*}/")
                                 printf "%s\n" "$links" | while IFS= read -r _me_line; do
                                     printf '%s %s %s|%s|%s|%s|%s|%s\n' "${_me_line%% *}" "$_me_name" \
-                                        "${_me_line#* }" "$_me_refr" "$_me_origin" "$_me_hls" "$_m3u8_audio" "$_me_sub"
+                                        "${_me_line#* }" "$_me_refr" "$_me_origin" "$_me_hls" "$_m3u8_audio" "${_me_own_sub:-$_me_sub}"
                                 done
                             done
                     done
